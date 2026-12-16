@@ -136,8 +136,8 @@ function sectionKeyboard(section) {
   return kb(rows);
 }
 
-function promptText(ctx, userId, action, message) {
-  setPending(userId, action);
+async function promptText(ctx, userId, action, message) {
+  await setPending(userId, action, ctx.chat?.id);
   return ctx.reply(message, { parse_mode: 'HTML', ...Markup.forceReply() });
 }
 
