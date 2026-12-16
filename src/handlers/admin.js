@@ -199,7 +199,10 @@ module.exports = bot => {
       return await showPanel(ctx);
     } catch (error) {
       console.error('ADMIN: error abriendo panel:', error);
-      return ctx.reply('⚠️ Sí te reconozco como admin, pero el panel no pudo leer Firebase. El problema está en la conexión con Firestore (revisa FIREBASE_PRIVATE_KEY, FIREBASE_CLIENT_EMAIL y FIREBASE_PROJECT_ID), no en tu ID.');
+      const detalle = String(error && error.message ? error.message : error)
+        .replace(/[A-Za-z0-9+/=_-]{40,}/g, '[omitido]')
+        .slice(0, 300);
+      return ctx.reply('⚠️ Sí te reconozco como admin, pero el panel no pudo leer Firebase.\n\nError exacto (sin secretos):\n' + detalle);
     }
   });
 
