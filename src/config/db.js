@@ -139,6 +139,7 @@ async function saveAdminSession(userId, chatId, action, ttlSeconds = DEFAULT_ADM
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = now + Math.max(1, Number(ttlSeconds) || DEFAULT_ADMIN_SESSION_TTL_SECONDS);
   const updatedAt = new Date(now * 1000).toISOString();
+  await db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').bind(now).run();
   await db.prepare(`INSERT INTO admin_sessions (user_id, chat_id, action, expires_at, updated_at)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
