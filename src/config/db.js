@@ -17,8 +17,9 @@ async function ensureD1(){
       entities TEXT, parse_mode TEXT, media_file_id TEXT, actualizado TEXT
     )`).run();
     await db.prepare(`CREATE TABLE IF NOT EXISTS admin_sessions (
-      user_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
       chat_id TEXT NOT NULL,
+      PRIMARY KEY (user_id, chat_id),
       action TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
       updated_at TEXT NOT NULL
@@ -142,7 +143,7 @@ async function saveAdminSession(userId, chatId, action, ttlSeconds = DEFAULT_ADM
   await db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').bind(now).run();
   await db.prepare(`INSERT INTO admin_sessions (user_id, chat_id, action, expires_at, updated_at)
     VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
+    ON CONFLICT(user_id, chat_id) DO UPDATE SET
       chat_id=excluded.chat_id,
       action=excluded.action,
       expires_at=excluded.expires_at,
@@ -153,8 +154,8 @@ async function saveAdminSession(userId, chatId, action, ttlSeconds = DEFAULT_ADM
 
 async function getAdminSession(userId, chatId) {
   const db = await ensureD1();
-  const row = await db.prepare('SELECT user_id, chat_id, action, expires_at FROM admin_sessions WHERE user_id = ?')
-    .bind(String(userId)).first();
+  const row = await db.prepare('SELECT user_id, chat_id, action, expires_at FROM admin_sessions WHERE user_id = ? AND chat_id = ?')
+    .bind(String(userId), String(chatId)).first();
   if (!row) return null;
   const now = Math.floor(Date.now() / 1000);
   if (Number(row.expires_at) <= now) {
@@ -162,13 +163,12 @@ async function getAdminSession(userId, chatId) {
       .bind(String(userId), now).run();
     return null;
   }
-  if (String(row.chat_id) !== String(chatId)) return null;
   return row;
 }
 
-async function deleteAdminSession(userId) {
+async function deleteAdminSession(userId, chatId) {
   const db = await ensureD1();
-  await db.prepare('DELETE FROM admin_sessions WHERE user_id = ?').bind(String(userId)).run();
+  await db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND chat_id = ?').bind(String(userId), String(chatId)).run();
   return true;
 }
 
