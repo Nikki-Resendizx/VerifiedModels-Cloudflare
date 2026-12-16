@@ -1,6 +1,6 @@
 const { Markup } = require('telegraf');
 const {
-  isAdmin, escapeHtml
+  isAdmin, isOwner, escapeHtml
 } = require('../utils');
 const {
   getPlantillas, getModelos, getBotMedia, getUsers, getConfig, getStorage,
@@ -354,8 +354,8 @@ module.exports = bot => {
       return ctx.reply('📋 <b>ADMINS</b>\n\n' + (admins.map(id => '• <code>' + escapeHtml(id) + '</code>').join('\n') || 'Ninguno'), { parse_mode: 'HTML', ...sectionKeyboard('admins') });
     }
 
-    if (a === 'adm_admin_add') return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.');
-    if (a === 'adm_admin_remove') return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.');
+    if (a === 'adm_admin_add') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede agregar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.'); }
+    if (a === 'adm_admin_remove') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede quitar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.'); }
 
     if (a === 'adm_botones') {
       return ctx.editMessageText('🔘 <b>BOTONES</b>\n\nConfigura texto, color y emoji premium. Los estilos disponibles son <b>primary</b>, <b>success</b> y <b>danger</b>.', { parse_mode: 'HTML', ...sectionKeyboard('botones') });
@@ -658,6 +658,7 @@ module.exports = bot => {
       }
 
       if (action === 'admin_add' || action === 'admin_remove') {
+        if (!isOwner(ctx.from.id)) { clearPending(ctx.from.id); return ctx.reply('⛔ Solo el Owner puede agregar o quitar administradores.'); }
         if (!/^\d+$/.test(text)) return ctx.reply('❌ Debe ser un ID numérico de Telegram.');
         const c = await getConfig();
         const admins = Array.isArray(c.admins) ? c.admins.map(String) : [];
