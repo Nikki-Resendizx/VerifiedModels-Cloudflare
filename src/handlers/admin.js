@@ -36,9 +36,9 @@ async function setPending(userId, action, chatId) {
   return saveAdminSession(userId, chatId, action, PENDING_TTL_SECONDS);
 }
 
-async function clearPending(userId) {
+async function clearPending(userId, chatId) {
   const { deleteAdminSession } = require('../config/db');
-  return deleteAdminSession(userId);
+  return deleteAdminSession(userId, chatId);
 }
 
 async function getPending(userId, chatId) {
@@ -193,14 +193,14 @@ module.exports = bot => {
 
   bot.command('admin', async ctx => {
     if (!await isAdmin(ctx.from.id)) return;
-    await clearPending(ctx.from.id);
+    await clearPending(ctx.from.id, ctx.chat?.id);
     return showPanel(ctx);
   });
 
   bot.command('cancel', async ctx => {
     if (!await isAdmin(ctx.from.id)) return;
     const hadPending = !!(await getPending(ctx.from.id, ctx.chat?.id));
-    await clearPending(ctx.from.id);
+    await clearPending(ctx.from.id, ctx.chat?.id);
     return ctx.reply(hadPending ? '❌ Operación cancelada. No se guardó ningún cambio pendiente.' : 'ℹ️ No hay ninguna operación pendiente para cancelar.');
   });
 
@@ -430,7 +430,7 @@ module.exports = bot => {
 
   bot.action('adm_reload', async ctx => {
     if (!await isAdmin(ctx.from.id)) return ctx.answerCbQuery('Sin permiso');
-    await clearPending(ctx.from.id);
+    await clearPending(ctx.from.id, ctx.chat?.id);
     await ctx.answerCbQuery('Recargado');
     return showPanel(ctx, true);
   });
@@ -474,7 +474,7 @@ module.exports = bot => {
         console.error('MEDIA: Storage no disponible para ' + key + ':', storageError.message || storageError);
       }
 
-      await clearPending(ctx.from.id);
+      await clearPending(ctx.from.id, ctx.chat?.id);
       return ctx.reply(
         '✅ Foto de <b>' + (key === 'bienvenida' ? 'BIENVENIDA' : 'GALERÍA') + '</b> guardada.\n' +
         '🆔 Telegram file_id: <code>' + escapeHtml(fileId) + '</code>\n' +
@@ -500,7 +500,7 @@ module.exports = bot => {
         const entity = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         if (!entity?.custom_emoji_id) return ctx.reply('❌ Manda un emoji Premium real de Telegram.');
         await saveConfig({ bienvenida_emoji_premium: String(entity.custom_emoji_id) });
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Emoji Premium de bienvenida guardado automáticamente.');
       }
 
@@ -508,7 +508,7 @@ module.exports = bot => {
         const entity = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         if (!entity?.custom_emoji_id) return ctx.reply('❌ Manda un emoji Premium real de Telegram.');
         await saveConfig({ galeria_emoji_premium: String(entity.custom_emoji_id) });
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Emoji Premium de galería guardado automáticamente.');
       }
 
@@ -532,7 +532,7 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('BIENVENIDA: Storage:', storageError.message || storageError);
         }
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
 
         return ctx.reply(
           '✅ Texto de bienvenida actualizado.' +
@@ -557,14 +557,14 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('GALERIA: Storage:', storageError.message || storageError);
         }
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Texto de galería actualizado.' + (premium ? '\n💎 Emoji Premium detectado automáticamente.' : ''));
       }
 
       if (action === 'model_photo') {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('📸 Ahora envía la foto con caption <code>/foto_modelo ' + escapeHtml(text) + '</code>.', { parse_mode: 'HTML' });
       }
 
@@ -572,7 +572,7 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await deleteModelBotMedia(text);
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('🗑️ Foto de <b>' + escapeHtml(model.perfil || text) + '</b> eliminada del bot.', { parse_mode: 'HTML' });
       }
 
@@ -603,7 +603,7 @@ module.exports = bot => {
           storageError = String(storageErrorObject.message || storageErrorObject);
           console.error('PLANTILLA: Storage:', storageError);
         }
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply(
           '✅ Plantilla <b>' + escapeHtml(nombre) + '</b> creada en D1. ID: <code>' + id + '</code>\n' +
           '📦 Storage Telegram: ' + (storageOk ? '✅ publicada en 📝 PLANTILLAS' : '⚠️ no publicada: ' + escapeHtml(storageError || 'tema no vinculado')) +
@@ -614,7 +614,7 @@ module.exports = bot => {
 
       if (action === 'template_delete') {
         await deletePlantilla(text);
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('🗑️ Plantilla <code>' + escapeHtml(text) + '</code> eliminada.', { parse_mode: 'HTML' });
       }
 
@@ -626,7 +626,7 @@ module.exports = bot => {
         data.votosBueno = Number(data.votosBueno || 0);
         data.votosMalo = Number(data.votosMalo || 0);
         await saveModelo(id, data);
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Modelo <b>' + escapeHtml(data.perfil || id) + '</b> creada con ID <code>' + escapeHtml(id) + '</code>.', { parse_mode: 'HTML' });
       }
 
@@ -638,7 +638,7 @@ module.exports = bot => {
         if (!existing) return ctx.reply('❌ Modelo no encontrada.');
         const numeric = ['edad', 'votosBueno', 'votosMalo'];
         await saveModelo(id, { [field]: numeric.includes(field) ? Number(rest.join('|')) : rest.join('|') });
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Campo <code>' + escapeHtml(field) + '</code> actualizado.', { parse_mode: 'HTML' });
       }
 
@@ -646,7 +646,7 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await deleteModelo(text);
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('🗑️ Modelo eliminada: <b>' + escapeHtml(model.perfil || text) + '</b>.', { parse_mode: 'HTML' });
       }
 
@@ -654,7 +654,7 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await resetModeloVotes(text);
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('🔄 Votos de <b>' + escapeHtml(model.perfil || text) + '</b> reiniciados.', { parse_mode: 'HTML' });
       }
 
@@ -670,12 +670,12 @@ module.exports = bot => {
           } catch (storageError) {
             console.error('ADMINS: Storage:', storageError.message || storageError);
           }
-          await clearPending(ctx.from.id);
+          await clearPending(ctx.from.id, ctx.chat?.id);
           return ctx.reply('✅ ID <code>' + text + '</code> agregado como administrador.', { parse_mode: 'HTML' });
         }
         const nextAdmins = admins.filter(id => id !== text);
         await saveConfig({ admins: nextAdmins });
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('🗑️ ID <code>' + text + '</code> quitado de los administradores.', { parse_mode: 'HTML' });
       }
 
@@ -704,7 +704,7 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('BOTONES: Storage:', storageError.message || storageError);
         }
-        await clearPending(ctx.from.id);
+        await clearPending(ctx.from.id, ctx.chat?.id);
         return ctx.reply('✅ Botón <code>' + escapeHtml(key) + '</code> actualizado.\n🎨 ' + style + '\n💎 ' + (data.icon_custom_emoji_id ? 'emoji premium detectado automáticamente' : 'sin emoji personalizado'), { parse_mode: 'HTML' });
       }
 
