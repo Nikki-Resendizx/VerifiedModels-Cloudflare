@@ -16,6 +16,14 @@ async function ensureD1(){
       id TEXT PRIMARY KEY, nombre TEXT NOT NULL, texto TEXT NOT NULL,
       entities TEXT, parse_mode TEXT, media_file_id TEXT, actualizado TEXT
     )`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS admin_sessions (
+      user_id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      updated_at TEXT NOT NULL
+    )`).run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at)').run();
     d1Ready=true;
   }
   return db;
@@ -124,6 +132,45 @@ async function setUserStatus(id,data){
     .bind(String(data.status||'activo'),new Date().toISOString(),String(id)).run();
   return getUser(id);
 }
+const DEFAULT_ADMIN_SESSION_TTL_SECONDS = 30 * 60;
+
+async function saveAdminSession(userId, chatId, action, ttlSeconds = DEFAULT_ADMIN_SESSION_TTL_SECONDS) {
+  const db = await ensureD1();
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + Math.max(1, Number(ttlSeconds) || DEFAULT_ADMIN_SESSION_TTL_SECONDS);
+  const updatedAt = new Date(now * 1000).toISOString();
+  await db.prepare(`INSERT INTO admin_sessions (user_id, chat_id, action, expires_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      chat_id=excluded.chat_id,
+      action=excluded.action,
+      expires_at=excluded.expires_at,
+      updated_at=excluded.updated_at`)
+    .bind(String(userId), String(chatId), String(action), expiresAt, updatedAt).run();
+  return { user_id: String(userId), chat_id: String(chatId), action: String(action), expires_at: expiresAt };
+}
+
+async function getAdminSession(userId, chatId) {
+  const db = await ensureD1();
+  const row = await db.prepare('SELECT user_id, chat_id, action, expires_at FROM admin_sessions WHERE user_id = ?')
+    .bind(String(userId)).first();
+  if (!row) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (Number(row.expires_at) <= now) {
+    await db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND expires_at <= ?')
+      .bind(String(userId), now).run();
+    return null;
+  }
+  if (String(row.chat_id) !== String(chatId)) return null;
+  return row;
+}
+
+async function deleteAdminSession(userId) {
+  const db = await ensureD1();
+  await db.prepare('DELETE FROM admin_sessions WHERE user_id = ?').bind(String(userId)).run();
+  return true;
+}
+
 async function getPlantillas(){
   const db=await ensureD1();
   const r=await db.prepare('SELECT * FROM plantillas ORDER BY actualizado DESC').all();
@@ -179,4 +226,4 @@ async function saveStorageIndex(key,data){const s=await getStorage();return setD
 async function saveModelBotMedia(id,data){return setDoc('config/storage/modelos',String(id),{...data,actualizado:new Date().toISOString()},true);}
 async function getModelBotMedia(id){return getDoc('config/storage/modelos',String(id));}
 async function linkStorageTopic(key,data){const s=await getStorage();return setDoc('config','storage',{group_id:String(data.group_id),topics:{...(s.topics||{}),[key]:data.topic}},true);}
-module.exports={getConfig,saveConfig,getUser,saveUser,getUsers,setUserStatus,getPlantillas,savePlantilla,deletePlantilla,getModelo,getModelos,saveModelo,deleteModelo,resetModeloVotes,voteModelo,getBotMedia,saveBotMedia,getButtonConfig,saveButtonConfig,saveTemplateMedia,getStorage,saveStorageIndex,saveModelBotMedia,getModelBotMedia,deleteModelBotMedia:async id=>deleteDoc('config/storage/modelos',String(id)),linkStorageTopic};
+module.exports={getConfig,saveConfig,getUser,saveUser,getUsers,setUserStatus,saveAdminSession,getAdminSession,deleteAdminSession,getPlantillas,savePlantilla,deletePlantilla,getModelo,getModelos,saveModelo,deleteModelo,resetModeloVotes,voteModelo,getBotMedia,saveBotMedia,getButtonConfig,saveButtonConfig,saveTemplateMedia,getStorage,saveStorageIndex,saveModelBotMedia,getModelBotMedia,deleteModelBotMedia:async id=>deleteDoc('config/storage/modelos',String(id)),linkStorageTopic};
