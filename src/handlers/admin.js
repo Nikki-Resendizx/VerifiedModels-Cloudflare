@@ -30,16 +30,21 @@ const panelKeyboard = () => kb([
   [b('🔄 RECARGAR', 'adm_reload')]
 ]);
 
-function setPending(userId, action) {
-  pending.set(String(userId), action);
+async function setPending(userId, action, chatId) {
+  if (!userId || !chatId || !action) throw new Error('No se pudo identificar la sesión administrativa.');
+  const { saveAdminSession } = require('../config/db');
+  return saveAdminSession(userId, chatId, action, PENDING_TTL_SECONDS);
 }
 
-function clearPending(userId) {
-  pending.delete(String(userId));
+async function clearPending(userId) {
+  const { deleteAdminSession } = require('../config/db');
+  return deleteAdminSession(userId);
 }
 
-function getPending(userId) {
-  return pending.get(String(userId));
+async function getPending(userId, chatId) {
+  const { getAdminSession } = require('../config/db');
+  const session = await getAdminSession(userId, chatId);
+  return session?.action || null;
 }
 
 async function showPanel(ctx, edit = false) {
