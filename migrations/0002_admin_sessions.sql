@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS admin_sessions (
-  user_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
   chat_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, chat_id),
   action TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
   updated_at TEXT NOT NULL
