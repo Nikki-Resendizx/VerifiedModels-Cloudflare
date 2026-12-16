@@ -186,10 +186,21 @@ module.exports = bot => {
     );
   });
 
+  bot.command('miid', async ctx => {
+    return ctx.reply('🆔 Tu ID numérico de Telegram es: <code>' + escapeHtml(ctx.from.id) + '</code>', { parse_mode: 'HTML' });
+  });
+
   bot.command('admin', async ctx => {
-    if (!await isAdmin(ctx.from.id)) return;
+    if (!await isAdmin(ctx.from.id)) {
+      return ctx.reply('⛔ No te reconozco como admin todavía.\n\nTu ID numérico es <code>' + escapeHtml(ctx.from.id) + '</code>. Compáralo con el valor de ADMIN_ID/ADMIN_IDS en Cloudflare: debe ser idéntico, solo números.', { parse_mode: 'HTML' });
+    }
     clearPending(ctx.from.id);
-    return showPanel(ctx);
+    try {
+      return await showPanel(ctx);
+    } catch (error) {
+      console.error('ADMIN: error abriendo panel:', error);
+      return ctx.reply('⚠️ Sí te reconozco como admin, pero el panel no pudo leer Firebase. El problema está en la conexión con Firestore (revisa FIREBASE_PRIVATE_KEY, FIREBASE_CLIENT_EMAIL y FIREBASE_PROJECT_ID), no en tu ID.');
+    }
   });
 
   bot.command('cancel', async ctx => {
