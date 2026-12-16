@@ -159,8 +159,8 @@ async function getAdminSession(userId, chatId) {
   if (!row) return null;
   const now = Math.floor(Date.now() / 1000);
   if (Number(row.expires_at) <= now) {
-    await db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND expires_at <= ?')
-      .bind(String(userId), now).run();
+    await db.prepare('DELETE FROM admin_sessions WHERE user_id = ? AND chat_id = ? AND expires_at <= ?')
+      .bind(String(userId), String(chatId), now).run();
     return null;
   }
   return row;
