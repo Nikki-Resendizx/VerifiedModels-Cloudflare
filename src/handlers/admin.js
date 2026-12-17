@@ -1,11 +1,11 @@
 const { Markup } = require('telegraf');
 const {
-  isAdmin, escapeHtml
+  isAdmin, isOwner, escapeHtml
 } = require('../utils');
 const {
   getPlantillas, getModelos, getBotMedia, getUsers, getConfig, getStorage,
   getButtonConfig, saveButtonConfig, saveConfig,
-  deletePlantilla, deleteModelo, resetModeloVotes, getModelo, saveModelo,
+  deletePlantilla, deleteModelo, resetModeloVotes,
   saveBotMedia, deleteBotMedia, deleteModelBotMedia
 } = require('../config/db');
 const { publishPhotoToStorage, publishTextToStorage } = require('../storage');
@@ -186,10 +186,24 @@ module.exports = bot => {
     );
   });
 
+  bot.command('miid', async ctx => {
+    return ctx.reply('🆔 Tu ID numérico de Telegram es: <code>' + escapeHtml(ctx.from.id) + '</code>', { parse_mode: 'HTML' });
+  });
+
   bot.command('admin', async ctx => {
-    if (!await isAdmin(ctx.from.id)) return;
+    if (!await isAdmin(ctx.from.id)) {
+      return ctx.reply('⛔ No te reconozco como admin todavía.\n\nTu ID numérico es <code>' + escapeHtml(ctx.from.id) + '</code>. Compáralo con el valor de ADMIN_ID/ADMIN_IDS en Cloudflare: debe ser idéntico, solo números.', { parse_mode: 'HTML' });
+    }
     clearPending(ctx.from.id);
-    return showPanel(ctx);
+    try {
+      return await showPanel(ctx);
+    } catch (error) {
+      console.error('ADMIN: error abriendo panel:', error);
+      const detalle = String(error && error.message ? error.message : error)
+        .replace(/[A-Za-z0-9+/=_-]{40,}/g, '[omitido]')
+        .slice(0, 300);
+      return ctx.reply('⚠️ Sí te reconozco como admin, pero el panel no pudo leer Firebase.\n\nError exacto (sin secretos):\n' + detalle);
+    }
   });
 
   bot.command('cancel', async ctx => {
@@ -354,8 +368,8 @@ module.exports = bot => {
       return ctx.reply('📋 <b>ADMINS</b>\n\n' + (admins.map(id => '• <code>' + escapeHtml(id) + '</code>').join('\n') || 'Ninguno'), { parse_mode: 'HTML', ...sectionKeyboard('admins') });
     }
 
-    if (a === 'adm_admin_add') return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.');
-    if (a === 'adm_admin_remove') return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.');
+    if (a === 'adm_admin_add') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede agregar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.'); }
+    if (a === 'adm_admin_remove') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede quitar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.'); }
 
     if (a === 'adm_botones') {
       return ctx.editMessageText('🔘 <b>BOTONES</b>\n\nConfigura texto, color y emoji premium. Los estilos disponibles son <b>primary</b>, <b>success</b> y <b>danger</b>.', { parse_mode: 'HTML', ...sectionKeyboard('botones') });
@@ -600,7 +614,7 @@ module.exports = bot => {
         }
         clearPending(ctx.from.id);
         return ctx.reply(
-          '✅ Plantilla <b>' + escapeHtml(nombre) + '</b> creada en D1. ID: <code>' + id + '</code>\n' +
+          '✅ Plantilla <b>' + escapeHtml(nombre) + '</b> creada en Firebase. ID: <code>' + id + '</code>\n' +
           '📦 Storage Telegram: ' + (storageOk ? '✅ publicada en 📝 PLANTILLAS' : '⚠️ no publicada: ' + escapeHtml(storageError || 'tema no vinculado')) +
           '\n\nSi aparece ⚠️, entra al tema 📝 PLANTILLAS y ejecuta <code>/vincular plantillas</code>.',
           { parse_mode: 'HTML' }
@@ -616,11 +630,13 @@ module.exports = bot => {
       if (action === 'model_create') {
         const data = JSON.parse(text);
         if (!data.id) throw new Error('Falta id');
+        const { savePlantilla } = require('../config/db');
+        const { db } = require('../config/db');
         const id = String(data.id);
         delete data.id;
         data.votosBueno = Number(data.votosBueno || 0);
         data.votosMalo = Number(data.votosMalo || 0);
-        await saveModelo(id, data);
+        await db.collection('modelos').doc(id).set(data, { merge: true });
         clearPending(ctx.from.id);
         return ctx.reply('✅ Modelo <b>' + escapeHtml(data.perfil || id) + '</b> creada con ID <code>' + escapeHtml(id) + '</code>.', { parse_mode: 'HTML' });
       }
@@ -629,10 +645,12 @@ module.exports = bot => {
         const parts = text.split('|');
         if (parts.length < 3) return ctx.reply('❌ Formato: ID | campo | valor');
         const [id, field, ...rest] = parts.map(x => x.trim());
-        const existing = await getModelo(id);
-        if (!existing) return ctx.reply('❌ Modelo no encontrada.');
+        const { db } = require('../config/db');
+        const ref = db.collection('modelos').doc(id);
+        const snap = await ref.get();
+        if (!snap.exists) return ctx.reply('❌ Modelo no encontrada.');
         const numeric = ['edad', 'votosBueno', 'votosMalo'];
-        await saveModelo(id, { [field]: numeric.includes(field) ? Number(rest.join('|')) : rest.join('|') });
+        await ref.set({ [field]: numeric.includes(field) ? Number(rest.join('|')) : rest.join('|') }, { merge: true });
         clearPending(ctx.from.id);
         return ctx.reply('✅ Campo <code>' + escapeHtml(field) + '</code> actualizado.', { parse_mode: 'HTML' });
       }
@@ -654,6 +672,7 @@ module.exports = bot => {
       }
 
       if (action === 'admin_add' || action === 'admin_remove') {
+        if (!isOwner(ctx.from.id)) { clearPending(ctx.from.id); return ctx.reply('⛔ Solo el Owner puede agregar o quitar administradores.'); }
         if (!/^\d+$/.test(text)) return ctx.reply('❌ Debe ser un ID numérico de Telegram.');
         const c = await getConfig();
         const admins = Array.isArray(c.admins) ? c.admins.map(String) : [];
@@ -671,7 +690,7 @@ module.exports = bot => {
         const nextAdmins = admins.filter(id => id !== text);
         await saveConfig({ admins: nextAdmins });
         clearPending(ctx.from.id);
-        return ctx.reply('🗑️ ID <code>' + text + '</code> quitado de los administradores.', { parse_mode: 'HTML' });
+        return ctx.reply('🗑️ ID <code>' + text + '</code> quitado de los administradores de Firebase.', { parse_mode: 'HTML' });
       }
 
       if (action === 'button_edit' || action.startsWith('button_edit:')) {
