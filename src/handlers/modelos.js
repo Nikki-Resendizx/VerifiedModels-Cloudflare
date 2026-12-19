@@ -1,6 +1,6 @@
 const { getModelos, getModelo, voteModelo, getModelBotMedia, getDoc, setDoc } = require('../config/db');
 const { getConfig } = require('../cache');
-const { escapeHtml, replaceVars, normalizeUrl, isOwner } = require('../utils');
+const { escapeHtml, replaceVars, normalizeUrl, isOwner, sanitizeButtonText, validCustomEmojiId } = require('../utils');
 const { Markup } = require('telegraf');
 const { button, urlButton, webAppButton } = require('../buttons');
 
@@ -12,8 +12,7 @@ function getModelName(m) {
 // Limitamos el texto y usamos una columna para que la fila nunca se expanda
 // más que el ancho disponible de la foto/caption en los clientes de Telegram.
 function getButtonModelName(m) {
-  const name = String(getModelName(m)).trim();
-  return name.length > 22 ? name.slice(0, 21).trimEnd() + '…' : name;
+  return sanitizeButtonText(getModelName(m), 'Modelo', 22);
 }
 
 async function sendLista(ctx, diag) {
@@ -59,17 +58,17 @@ async function sendLista(ctx, diag) {
       style
     };
 
-    if (config.galeria_emoji_premium) {
-      btn.icon_custom_emoji_id = String(config.galeria_emoji_premium);
-    }
+    const premiumId = validCustomEmojiId(config.galeria_emoji_premium);
+    if (premiumId) btn.icon_custom_emoji_id = premiumId;
 
     try {
       const custom = await button('emoji_listado', { section: 'galeria' });
-      if (custom.icon_custom_emoji_id) btn.icon_custom_emoji_id = custom.icon_custom_emoji_id;
+      const customId = validCustomEmojiId(custom.icon_custom_emoji_id);
+      if (customId) btn.icon_custom_emoji_id = customId;
       // Only use a custom label when it is actually configured. Never replace
       // the model name with a generic default/button key.
       if (custom.text && custom.text !== 'emoji_listado' && custom.text !== '✨') {
-        btn.text = String(custom.text).replace('{perfil}', getModelName(m));
+        btn.text = sanitizeButtonText(String(custom.text).replace('{perfil}', getModelName(m)), getButtonModelName(m), 32);
       }
     } catch (_) {}
 
@@ -119,7 +118,7 @@ async function sendLista(ctx, diag) {
   // admite alguna propiedad avanzada (style o custom emoji). En ese caso
   // no debemos dejar caer toda la lista: reintentamos con botones estándar.
   const safeKeyboard = keyboard.map(row => row.map(btn => {
-    const safe = { text: String(btn.text || '·').slice(0,64) || '·', callback_data: btn.callback_data || 'inicio' };
+    const safe = { text: sanitizeButtonText(btn.text, '·', 64), callback_data: btn.callback_data || 'inicio' };
     const url = normalizeUrl(btn.url);
     const webAppUrl = normalizeUrl(btn.web_app?.url);
     if (url) { delete safe.callback_data; safe.url = url; }

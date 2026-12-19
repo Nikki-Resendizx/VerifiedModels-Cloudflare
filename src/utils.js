@@ -38,7 +38,37 @@ function textoConPremiumToHtml(text, entities = [], offsetShift = 0) {
   return { html, ids: customs.map(e => String(e.custom_emoji_id)) };
 }
 function slugify(v){return String(v||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60)||('plantilla_'+Date.now());}
-module.exports={isAdmin,isOwner,escapeHtml,replaceVars,textoConPremiumToHtml,detectarFormatoTelegram,prepararTextoTelegram,slugify,normalizeUrl};
+
+function sanitizeButtonText(text, fallback = '·', maxCodePoints = 64) {
+  let s = String(text ?? '').normalize('NFC');
+  // Quitar surrogates solitarios (rompen UTF-8 en Telegram) y controles.
+  let clean = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF) {
+      const n = s.charCodeAt(i + 1);
+      if (n >= 0xDC00 && n <= 0xDFFF) { clean += s[i] + s[i + 1]; i++; }
+      continue;
+    }
+    if (c >= 0xDC00 && c <= 0xDFFF) continue;
+    if (c < 0x20 || c === 0x7F) { clean += ' '; continue; }
+    clean += s[i];
+  }
+  clean = clean.replace(/\s+/g, ' ').trim();
+  const max = Math.max(1, Number(maxCodePoints) || 64);
+  const points = [...clean];
+  if (points.length > max) clean = points.slice(0, max - 1).join('').trimEnd() + '…';
+  if (!clean) {
+    const fb = [...String(fallback ?? '·').normalize('NFC')].slice(0, max).join('').trim();
+    return fb || '·';
+  }
+  return clean;
+}
+function validCustomEmojiId(v) {
+  const s = String(v ?? '').trim();
+  return /^\d+$/.test(s) ? s : '';
+}
+module.exports={isAdmin,isOwner,escapeHtml,replaceVars,textoConPremiumToHtml,detectarFormatoTelegram,prepararTextoTelegram,slugify,normalizeUrl,sanitizeButtonText,validCustomEmojiId};
 
 function detectarFormatoTelegram(text, entities = []) {
   if (Array.isArray(entities) && entities.length) return 'entities';
