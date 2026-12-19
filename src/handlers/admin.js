@@ -5,7 +5,7 @@ const {
 const {
   getPlantillas, getModelos, getBotMedia, getUsers, getConfig, getStorage,
   getButtonConfig, saveButtonConfig, saveConfig,
-  deletePlantilla, deleteModelo, resetModeloVotes,
+  deletePlantilla, deleteModelo, resetModeloVotes, getDoc, setDoc, deleteDoc,
   saveBotMedia, deleteBotMedia, deleteModelBotMedia
 } = require('../config/db');
 const { publishPhotoToStorage, publishTextToStorage } = require('../storage');
@@ -22,24 +22,32 @@ function kb(rows) {
 }
 
 const panelKeyboard = () => kb([
-  [b('👋 BIENVENIDA', 'adm_bienvenida', 'danger'), b('📝 PLANTILLAS', 'adm_plantillas', 'danger')],
-  [b('🖼️ GALERÍA', 'adm_galeria', 'primary'), b('👸 MODELOS', 'adm_modelos', 'primary')],
-  [b('👑 ADMINS', 'adm_admins', 'success'), b('🧩 BOTONES', 'adm_botones', 'success')],
-  [b('👥 USUARIOS', 'adm_usuarios', 'primary'), b('📊 ESTADÍSTICAS', 'adm_stats', 'primary')],
-  [b('📦 STORAGE TELEGRAM', 'adm_storage')],
+  [b('👋 BIENVENIDA', 'adm_bienvenida', 'danger'), b('📝 PLANTILLAS', 'adm_plantillas', 'danger'), b('🖼️ GALERÍA', 'adm_galeria', 'primary')],
+  [b('👸 MODELOS', 'adm_modelos', 'primary'), b('👑 ADMINS', 'adm_admins', 'success'), b('🧩 BOTONES', 'adm_botones', 'success')],
+  [b('👥 USUARIOS', 'adm_usuarios', 'primary'), b('📊 ESTADÍSTICAS', 'adm_stats', 'primary'), b('📦 STORAGE', 'adm_storage')],
   [b('🔄 RECARGAR', 'adm_reload')]
 ]);
 
-function setPending(userId, action) {
+async function setPending(userId, action) {
   pending.set(String(userId), action);
+  try { await setDoc('config/pending', String(userId), { action: String(action), ts: Date.now() }, false); }
+  catch (e) { console.error('PENDING save:', e.message || e); }
 }
-
-function clearPending(userId) {
+async function clearPending(userId) {
   pending.delete(String(userId));
+  try { await deleteDoc('config/pending', String(userId)); } catch (_) {}
 }
-
-function getPending(userId) {
-  return pending.get(String(userId));
+async function getPending(userId) {
+  const local = pending.get(String(userId));
+  if (local) return local;
+  try {
+    const doc = await getDoc('config/pending', String(userId));
+    if (doc?.action && Date.now() - Number(doc.ts || 0) < 30 * 60 * 1000) {
+      pending.set(String(userId), doc.action);
+      return doc.action;
+    }
+  } catch (e) { console.error('PENDING read:', e.message || e); }
+  return undefined;
 }
 
 async function showPanel(ctx, edit = false) {
@@ -131,8 +139,8 @@ function sectionKeyboard(section) {
   return kb(rows);
 }
 
-function promptText(ctx, userId, action, message) {
-  setPending(userId, action);
+async function promptText(ctx, userId, action, message) {
+  await setPending(userId, action);
   return ctx.reply(message, { parse_mode: 'HTML', ...Markup.forceReply() });
 }
 
@@ -194,7 +202,7 @@ module.exports = bot => {
     if (!await isAdmin(ctx.from.id)) {
       return ctx.reply('⛔ No te reconozco como admin todavía.\n\nTu ID numérico es <code>' + escapeHtml(ctx.from.id) + '</code>. Compáralo con el valor de ADMIN_ID/ADMIN_IDS en Cloudflare: debe ser idéntico, solo números.', { parse_mode: 'HTML' });
     }
-    clearPending(ctx.from.id);
+    await clearPending(ctx.from.id);
     try {
       return await showPanel(ctx);
     } catch (error) {
@@ -208,8 +216,8 @@ module.exports = bot => {
 
   bot.command('cancel', async ctx => {
     if (!await isAdmin(ctx.from.id)) return;
-    const hadPending = !!getPending(ctx.from.id);
-    clearPending(ctx.from.id);
+    const hadPending = !!(await getPending(ctx.from.id));
+    await clearPending(ctx.from.id);
     return ctx.reply(hadPending ? '❌ Operación cancelada. No se guardó ningún cambio pendiente.' : 'ℹ️ No hay ninguna operación pendiente para cancelar.');
   });
 
@@ -240,7 +248,7 @@ module.exports = bot => {
     }
 
     if (a === 'adm_welcome_photo') {
-      setPending(ctx.from.id, 'welcome_photo');
+      await setPending(ctx.from.id, 'welcome_photo');
       return ctx.reply('📸 Envía ahora la foto con caption <code>/bienvenida</code>. Se publicará en el tema 👋 BIENVENIDA del Storage.', { parse_mode: 'HTML' });
     }
 
@@ -268,7 +276,7 @@ module.exports = bot => {
     }
 
     if (a === 'adm_gallery_photo') {
-      setPending(ctx.from.id, 'gallery_photo');
+      await setPending(ctx.from.id, 'gallery_photo');
       return ctx.reply('📸 Envía ahora la foto con caption <code>/galeria</code>. Se publicará en el tema 🖼️ GALERÍA.', { parse_mode: 'HTML' });
     }
 
@@ -368,8 +376,8 @@ module.exports = bot => {
       return ctx.reply('📋 <b>ADMINS</b>\n\n' + (admins.map(id => '• <code>' + escapeHtml(id) + '</code>').join('\n') || 'Ninguno'), { parse_mode: 'HTML', ...sectionKeyboard('admins') });
     }
 
-    if (a === 'adm_admin_add') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede agregar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.'); }
-    if (a === 'adm_admin_remove') { if (!isOwner(ctx.from.id)) return ctx.answerCbQuery('Solo el Owner puede quitar administradores', { show_alert: true }); return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.'); }
+    if (a === 'adm_admin_add') { if (!isOwner(ctx.from.id)) return ctx.reply('⛔ Solo el Owner puede agregar administradores.'); return promptText(ctx, ctx.from.id, 'admin_add', '➕ Escribe el <code>ID numérico de Telegram</code> que deseas agregar como administrador.'); }
+    if (a === 'adm_admin_remove') { if (!isOwner(ctx.from.id)) return ctx.reply('⛔ Solo el Owner puede quitar administradores.'); return promptText(ctx, ctx.from.id, 'admin_remove', '🗑️ Escribe el <code>ID</code> que deseas quitar de Firebase. No se puede quitar ADMIN_IDS desde el panel.'); }
 
     if (a === 'adm_botones') {
       return ctx.editMessageText('🔘 <b>BOTONES</b>\n\nConfigura texto, color y emoji premium. Los estilos disponibles son <b>primary</b>, <b>success</b> y <b>danger</b>.', { parse_mode: 'HTML', ...sectionKeyboard('botones') });
@@ -439,7 +447,7 @@ module.exports = bot => {
 
   bot.action('adm_reload', async ctx => {
     if (!await isAdmin(ctx.from.id)) return ctx.answerCbQuery('Sin permiso');
-    clearPending(ctx.from.id);
+    await clearPending(ctx.from.id);
     await ctx.answerCbQuery('Recargado');
     return showPanel(ctx, true);
   });
@@ -448,7 +456,7 @@ module.exports = bot => {
   bot.on(['photo', 'document'], async (ctx, next) => {
     if (!await isAdmin(ctx.from.id)) return;
 
-    const action = getPending(ctx.from.id);
+    const action = await getPending(ctx.from.id);
     const caption = String(ctx.message.caption || '').trim();
 
     // Aceptamos los estados actuales y los nombres usados por la versión
@@ -483,7 +491,7 @@ module.exports = bot => {
         console.error('MEDIA: Storage no disponible para ' + key + ':', storageError.message || storageError);
       }
 
-      clearPending(ctx.from.id);
+      await clearPending(ctx.from.id);
       return ctx.reply(
         '✅ Foto de <b>' + (key === 'bienvenida' ? 'BIENVENIDA' : 'GALERÍA') + '</b> guardada.\n' +
         '🆔 Telegram file_id: <code>' + escapeHtml(fileId) + '</code>\n' +
@@ -498,7 +506,7 @@ module.exports = bot => {
 
   bot.on('text', async (ctx, next) => {
     if (!await isAdmin(ctx.from.id)) return next();
-    const action = getPending(ctx.from.id);
+    const action = await getPending(ctx.from.id);
     if (!action) return next();
 
     const text = String(ctx.message.text || '').trim();
@@ -509,7 +517,7 @@ module.exports = bot => {
         const entity = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         if (!entity?.custom_emoji_id) return ctx.reply('❌ Manda un emoji Premium real de Telegram.');
         await saveConfig({ bienvenida_emoji_premium: String(entity.custom_emoji_id) });
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Emoji Premium de bienvenida guardado automáticamente.');
       }
 
@@ -517,7 +525,7 @@ module.exports = bot => {
         const entity = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         if (!entity?.custom_emoji_id) return ctx.reply('❌ Manda un emoji Premium real de Telegram.');
         await saveConfig({ galeria_emoji_premium: String(entity.custom_emoji_id) });
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Emoji Premium de galería guardado automáticamente.');
       }
 
@@ -528,7 +536,7 @@ module.exports = bot => {
           .map(e => String(e.custom_emoji_id));
 
         const { textoConPremiumToHtml } = require('../utils');
-        const converted = textoConPremiumToHtml(text, entities);
+        const converted = textoConPremiumToHtml(text, entities, String(ctx.message.text || '').indexOf(text));
 
         await saveConfig({
           bienvenida_texto: converted.html,
@@ -541,7 +549,7 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('BIENVENIDA: Storage:', storageError.message || storageError);
         }
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
 
         return ctx.reply(
           '✅ Texto de bienvenida actualizado.' +
@@ -554,7 +562,7 @@ module.exports = bot => {
         const entities = ctx.message.entities || [];
         const premium = entities.find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         const { textoConPremiumToHtml } = require('../utils');
-        const converted = textoConPremiumToHtml(text, entities);
+        const converted = textoConPremiumToHtml(text, entities, String(ctx.message.text || '').indexOf(text));
         await saveConfig({
           galeria_texto: converted.html,
           galeria_entities: entities,
@@ -566,14 +574,14 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('GALERIA: Storage:', storageError.message || storageError);
         }
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Texto de galería actualizado.' + (premium ? '\n💎 Emoji Premium detectado automáticamente.' : ''));
       }
 
       if (action === 'model_photo') {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('📸 Ahora envía la foto con caption <code>/foto_modelo ' + escapeHtml(text) + '</code>.', { parse_mode: 'HTML' });
       }
 
@@ -581,7 +589,7 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await deleteModelBotMedia(text);
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('🗑️ Foto de <b>' + escapeHtml(model.perfil || text) + '</b> eliminada del bot.', { parse_mode: 'HTML' });
       }
 
@@ -594,7 +602,8 @@ module.exports = bot => {
         const plantillaText = parts.join('|').trim();
         const entities = ctx.message.entities || [];
         const { textoConPremiumToHtml } = require('../utils');
-        const converted = textoConPremiumToHtml(plantillaText, entities);
+        const shift = String(ctx.message.text || '').indexOf(plantillaText);
+        const converted = textoConPremiumToHtml(plantillaText, entities, shift > 0 ? shift : 0);
         await require('../config/db').savePlantilla(id, {
           nombre,
           texto: converted.html,
@@ -612,7 +621,7 @@ module.exports = bot => {
           storageError = String(storageErrorObject.message || storageErrorObject);
           console.error('PLANTILLA: Storage:', storageError);
         }
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply(
           '✅ Plantilla <b>' + escapeHtml(nombre) + '</b> creada en Firebase. ID: <code>' + id + '</code>\n' +
           '📦 Storage Telegram: ' + (storageOk ? '✅ publicada en 📝 PLANTILLAS' : '⚠️ no publicada: ' + escapeHtml(storageError || 'tema no vinculado')) +
@@ -623,7 +632,7 @@ module.exports = bot => {
 
       if (action === 'template_delete') {
         await deletePlantilla(text);
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('🗑️ Plantilla <code>' + escapeHtml(text) + '</code> eliminada.', { parse_mode: 'HTML' });
       }
 
@@ -637,7 +646,7 @@ module.exports = bot => {
         data.votosBueno = Number(data.votosBueno || 0);
         data.votosMalo = Number(data.votosMalo || 0);
         await db.collection('modelos').doc(id).set(data, { merge: true });
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Modelo <b>' + escapeHtml(data.perfil || id) + '</b> creada con ID <code>' + escapeHtml(id) + '</code>.', { parse_mode: 'HTML' });
       }
 
@@ -651,7 +660,7 @@ module.exports = bot => {
         if (!snap.exists) return ctx.reply('❌ Modelo no encontrada.');
         const numeric = ['edad', 'votosBueno', 'votosMalo'];
         await ref.set({ [field]: numeric.includes(field) ? Number(rest.join('|')) : rest.join('|') }, { merge: true });
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Campo <code>' + escapeHtml(field) + '</code> actualizado.', { parse_mode: 'HTML' });
       }
 
@@ -659,7 +668,7 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await deleteModelo(text);
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('🗑️ Modelo eliminada: <b>' + escapeHtml(model.perfil || text) + '</b>.', { parse_mode: 'HTML' });
       }
 
@@ -667,12 +676,12 @@ module.exports = bot => {
         const model = await require('../config/db').getModelo(text);
         if (!model) return ctx.reply('❌ Modelo no encontrada.');
         await resetModeloVotes(text);
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('🔄 Votos de <b>' + escapeHtml(model.perfil || text) + '</b> reiniciados.', { parse_mode: 'HTML' });
       }
 
       if (action === 'admin_add' || action === 'admin_remove') {
-        if (!isOwner(ctx.from.id)) { clearPending(ctx.from.id); return ctx.reply('⛔ Solo el Owner puede agregar o quitar administradores.'); }
+        if (!isOwner(ctx.from.id)) { await clearPending(ctx.from.id); return ctx.reply('⛔ Solo el Owner puede agregar o quitar administradores.'); }
         if (!/^\d+$/.test(text)) return ctx.reply('❌ Debe ser un ID numérico de Telegram.');
         const c = await getConfig();
         const admins = Array.isArray(c.admins) ? c.admins.map(String) : [];
@@ -684,12 +693,12 @@ module.exports = bot => {
           } catch (storageError) {
             console.error('ADMINS: Storage:', storageError.message || storageError);
           }
-          clearPending(ctx.from.id);
+          await clearPending(ctx.from.id);
           return ctx.reply('✅ ID <code>' + text + '</code> agregado como administrador.', { parse_mode: 'HTML' });
         }
         const nextAdmins = admins.filter(id => id !== text);
         await saveConfig({ admins: nextAdmins });
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('🗑️ ID <code>' + text + '</code> quitado de los administradores de Firebase.', { parse_mode: 'HTML' });
       }
 
@@ -718,7 +727,7 @@ module.exports = bot => {
         } catch (storageError) {
           console.error('BOTONES: Storage:', storageError.message || storageError);
         }
-        clearPending(ctx.from.id);
+        await clearPending(ctx.from.id);
         return ctx.reply('✅ Botón <code>' + escapeHtml(key) + '</code> actualizado.\n🎨 ' + style + '\n💎 ' + (data.icon_custom_emoji_id ? 'emoji premium detectado automáticamente' : 'sin emoji personalizado'), { parse_mode: 'HTML' });
       }
 

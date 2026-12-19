@@ -1,4 +1,5 @@
 const { getButtonConfig } = require('./config/db');
+const { normalizeUrl } = require('./utils');
 
 const DEFAULTS = {
   webapp: { text: '💎 Galería Virtual 💎', style: 'primary' },
@@ -31,10 +32,12 @@ async function button(key, extra = {}) {
     text: c.text,
     style: normalizeStyle(c.style),
     ...(c.callback_data ? { callback_data: String(c.callback_data) } : {}),
-    ...(c.url ? { url: String(c.url) } : {}),
-    ...(c.web_app ? { web_app: c.web_app } : {}),
     ...cleanExtra
   };
+  const url = normalizeUrl(cleanExtra.url || c.url);
+  if (url) { out.url = url; delete out.callback_data; }
+  const webAppUrl = normalizeUrl(cleanExtra.web_app?.url || c.web_app?.url);
+  if (webAppUrl) { out.web_app = { url: webAppUrl }; delete out.callback_data; delete out.url; }
   if (c.icon_custom_emoji_id) out.icon_custom_emoji_id = String(c.icon_custom_emoji_id);
   return out;
 }

@@ -7,7 +7,10 @@ module.exports=bot=>{
     if(!await isAdmin(ctx.from.id))return;
     const t=ctx.message.text.replace(/^\/bienvenida\s*/,'').trim();
     if(!t)return ctx.reply('Uso: /bienvenida texto con {mencion} 💎');
-    await saveConfig({bienvenida_texto:t});
+    const { textoConPremiumToHtml }=require('../utils');
+    const shift=String(ctx.message.text||'').indexOf(t);
+    const converted=textoConPremiumToHtml(t,ctx.message.entities||[],shift>0?shift:0);
+    await saveConfig({bienvenida_texto:converted.html});
     return ctx.reply('✅ Texto de bienvenida guardado.');
   });
 
@@ -18,7 +21,8 @@ module.exports=bot=>{
     const nombre=a.shift().trim(),texto=a.join('|').trim(),id=slugify(nombre);
     const entities=ctx.message.entities||[];
     const { textoConPremiumToHtml }=require('../utils');
-    const converted=textoConPremiumToHtml(texto,entities);
+    const shift=String(ctx.message.text||'').indexOf(texto);
+    const converted=textoConPremiumToHtml(texto,entities,shift>0?shift:0);
     await savePlantilla(id,{nombre,texto:converted.html,entities,parse_mode:'HTML'});
     let storageOk=false, storageError='';
     try{

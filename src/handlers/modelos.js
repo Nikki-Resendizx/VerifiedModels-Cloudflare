@@ -1,6 +1,6 @@
-const { getModelos, getModelo, voteModelo, getModelBotMedia } = require('../config/db');
+const { getModelos, getModelo, voteModelo, getModelBotMedia, getDoc, setDoc } = require('../config/db');
 const { getConfig } = require('../cache');
-const { escapeHtml, replaceVars } = require('../utils');
+const { escapeHtml, replaceVars, normalizeUrl } = require('../utils');
 const { Markup } = require('telegraf');
 const { button, urlButton, webAppButton } = require('../buttons');
 
@@ -90,8 +90,8 @@ async function sendLista(ctx) {
   const canal = legacyGallery.canal_oficial || {};
   const web = legacyGallery.galeria_virtual || {};
 
-  const canalUrl = canal.url || process.env.CANAL_FREE_URL || process.env.CANAL_OFICIAL_URL || '';
-  const webUrl = process.env.WEBAPP_URL || '';
+  const canalUrl = normalizeUrl(canal.url || process.env.CANAL_FREE_URL || process.env.CANAL_OFICIAL_URL || 'https://t.me/VerifiedModelsVIP');
+  const webUrl = normalizeUrl(process.env.WEBAPP_URL || '');
 
   try {
     if (canalUrl) {
@@ -118,9 +118,12 @@ async function sendLista(ctx) {
   // admite alguna propiedad avanzada (style o custom emoji). En ese caso
   // no debemos dejar caer toda la lista: reintentamos con botones estándar.
   const safeKeyboard = keyboard.map(row => row.map(btn => {
-    const safe = { text: String(btn.text || ''), callback_data: btn.callback_data };
-    if (btn.url) { delete safe.callback_data; safe.url = btn.url; }
-    if (btn.web_app) { delete safe.callback_data; safe.web_app = btn.web_app; }
+    const safe = { text: String(btn.text || '·'), callback_data: btn.callback_data || 'inicio' };
+    const url = normalizeUrl(btn.url);
+    const webAppUrl = normalizeUrl(btn.web_app?.url);
+    if (url) { delete safe.callback_data; safe.url = url; }
+    if (webAppUrl) { delete safe.callback_data; delete safe.url; safe.web_app = { url: webAppUrl }; }
+    if (String(safe.callback_data || '').length > 64) safe.callback_data = 'inicio';
     return safe;
   }));
   const safeMarkup = { reply_markup: { inline_keyboard: safeKeyboard } };
@@ -207,8 +210,8 @@ async function sendModelo(ctx, id) {
     ]
   ];
 
-  const canalUrlModel = model.canalFree || model.canal_free || process.env.CANAL_FREE_URL || '';
-  const contactoUrlModel = model.contacto || (model.username ? 'https://t.me/' + String(model.username).replace(/^@/, '') : '');
+  const canalUrlModel = normalizeUrl(model.canalFree || model.canal_free || process.env.CANAL_FREE_URL || 'https://t.me/VerifiedModelsVIP');
+  const contactoUrlModel = normalizeUrl(model.contacto || (model.username ? 'https://t.me/' + String(model.username).replace(/^@/, '') : ''));
   const contactRow = [];
   if (canalUrlModel) contactRow.push(await urlButton('canal_free', canalUrlModel, { section: 'plantilla', style: 'primary' }));
   if (contactoUrlModel) contactRow.push(await urlButton('contactar', contactoUrlModel, { section: 'plantilla', style: 'primary' }));
@@ -233,10 +236,12 @@ async function sendModelo(ctx, id) {
     }
   }
 
-  return ctx.reply(texto, {
-    parse_mode: 'HTML',
-    ...markup
-  });
+  try {
+    return await ctx.reply(texto, { parse_mode: 'HTML', ...markup });
+  } catch (e) {
+    console.error('MODELO: error enviando HTML:', e.message || e);
+    return ctx.reply(String(texto || '').replace(/<[^>]*>/g, ''), markup);
+  }
 }
 
 const registerModelos = bot => {
@@ -286,6 +291,12 @@ const registerModelos = bot => {
     try {
       const type = ctx.match[1];
       const id = ctx.match[2];
+      const voteKey = String(ctx.from?.id || '') + '_' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+      const previousVote = await getDoc('votos', voteKey).catch(() => null);
+      if (previousVote) {
+        return ctx.answerCbQuery('Ya votaste por esta modelo 💎', { show_alert: true });
+      }
+      await setDoc('votos', voteKey, { usuario: String(ctx.from?.id || ''), modelo: String(id), tipo: type, fecha: new Date().toISOString() }, false);
       const n = await voteModelo(id, type);
       const modelAfter = await getModelo(id);
 
@@ -309,6 +320,7 @@ const registerModelos = bot => {
         );
       } catch (notifyError) {
         console.error('Error avisando voto al canal:', notifyError.message || notifyError);
+        await ctx.reply('⚠️ Tu voto se registró, pero no pude avisar al canal.').catch(() => {});
       }
 
       return ctx.reply(

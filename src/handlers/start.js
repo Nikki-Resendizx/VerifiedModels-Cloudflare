@@ -1,10 +1,10 @@
 const { Markup } = require('telegraf');
 const { saveUser, getUser, getConfig, getBotMedia } = require('../config/db');
 const { publishTextToStorage } = require('../storage');
-const { replaceVars } = require('../utils');
+const { replaceVars, normalizeUrl } = require('../utils');
 const { webAppButton, urlButton, button } = require('../buttons');
 
-module.exports = bot => bot.start(async ctx => {
+async function sendWelcome(ctx) {
   const from = ctx.from || {};
 
   // /start debe responder aunque Firebase, una foto o una configuración opcional fallen.
@@ -93,9 +93,10 @@ module.exports = bot => bot.start(async ctx => {
       rows.push([{ text: '👑 Lista de Modelos 👑', callback_data: 'public_modelos' }]);
     }
 
-    if (process.env.CANAL_FREE_URL) {
+    const canalFreeUrl = normalizeUrl(process.env.CANAL_FREE_URL || 'https://t.me/VerifiedModelsVIP');
+    if (canalFreeUrl) {
       try {
-        rows.push([await urlButton('canal_free', process.env.CANAL_FREE_URL, { section: 'inicio', style: 'success' })]);
+        rows.push([await urlButton('canal_free', canalFreeUrl, { section: 'inicio', style: 'success' })]);
       } catch (e) {
         console.error('START: error botón canal:', e);
       }
@@ -135,4 +136,13 @@ module.exports = bot => bot.start(async ctx => {
       console.error('START: no se pudo enviar ni el fallback:', e);
     }
   }
-});
+}
+
+module.exports = bot => {
+  bot.start(sendWelcome);
+  bot.action('inicio', async ctx => {
+    await ctx.answerCbQuery().catch(() => {});
+    await ctx.deleteMessage().catch(() => {});
+    return sendWelcome(ctx);
+  });
+};

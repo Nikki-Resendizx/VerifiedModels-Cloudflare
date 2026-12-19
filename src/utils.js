@@ -5,10 +5,21 @@ async function isAdmin(id){const uid=String(typeof id==='object'?(id.from?.id||i
 function escapeHtml(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function replaceVars(text,ctx,model){model=model||{};const f=ctx?.from||{},name=f.first_name||'bebé',username=f.username?'@'+f.username:name,full=[f.first_name,f.last_name].filter(Boolean).join(' ')||name,total=Number(model.votosBueno||0)+Number(model.votosMalo||0);const vars={mencion:f.id?'<a href="tg://user?id='+f.id+'">'+escapeHtml(name)+'</a>':escapeHtml(name),nombre:escapeHtml(name),usuario:escapeHtml(username),username:escapeHtml(model.username ? String(model.username).replace(/^@/,'') : username),nombre_completo:escapeHtml(full),perfil:escapeHtml(model.perfil||''),edad:escapeHtml(model.edad??''),nacionalidad:escapeHtml(model.nacionalidad||''),servicios:escapeHtml(model.servicios||''),servicios_lista:escapeHtml(model.servicios_lista||model.servicios||''),Lista_servicios:escapeHtml(model.Lista_servicios||model.servicios_lista||model.servicios||''),descripcion:escapeHtml(model.descripcion||''),canal_free:escapeHtml(model.canal_free||model.canalFree||''),canalFree:escapeHtml(model.canalFree||model.canal_free||''),contacto:escapeHtml(model.contacto||''),votosBueno:Number(model.votosBueno||0),votosMalo:Number(model.votosMalo||0),Votos:Number(model.votos||Number(model.votosBueno||0)+Number(model.votosMalo||0)),total_votos:total,votos:total,porcentaje_bueno:total?Math.round(Number(model.votosBueno||0)*100/total):0,porcentaje_malo:total?Math.round(Number(model.votosMalo||0)*100/total):0,porcentajeBueno:total?Math.round(Number(model.votosBueno||0)*100/total):0,porcentajeMalo:total?Math.round(Number(model.votosMalo||0)*100/total):0,porcentaje_buenos:total?Math.round(Number(model.votosBueno||0)*100/total):0,porcentaje_malos:total?Math.round(Number(model.votosMalo||0)*100/total):0};return String(text||'').replace(/\{([a-zA-Z0-9_]+)\}/g,(_,k)=>Object.prototype.hasOwnProperty.call(vars,k)?vars[k]:'{'+k+'}');}
 
-function textoConPremiumToHtml(text, entities = []) {
+function normalizeUrl(v) {
+  let s = String(v || '').trim();
+  if (!s) return '';
+  s = s.replace(/^https:?\/{1,}(?=[^/])/, 'https://').replace(/^http:?\/{1,}(?=[^/])/, 'http://');
+  if (/^(t\.me|telegram\.me)\//i.test(s)) s = 'https://' + s;
+  if (/^@[A-Za-z0-9_]{4,}$/.test(s)) s = 'https://t.me/' + s.slice(1);
+  try { const u = new URL(s); return ['http:', 'https:', 'tg:'].includes(u.protocol) ? s : ''; }
+  catch (_) { return ''; }
+}
+function textoConPremiumToHtml(text, entities = [], offsetShift = 0) {
   const source = String(text || '');
-  const customs = entities
+  const customs = (Array.isArray(entities) ? entities : [])
     .filter(e => e.type === 'custom_emoji' && e.custom_emoji_id)
+    .map(e => ({ ...e, offset: Number(e.offset || 0) - Number(offsetShift || 0) }))
+    .filter(e => e.offset >= 0 && e.offset + Number(e.length || 0) <= source.length)
     .sort((a, b) => Number(b.offset || 0) - Number(a.offset || 0));
 
   let html = source;
@@ -27,7 +38,7 @@ function textoConPremiumToHtml(text, entities = []) {
   return { html, ids: customs.map(e => String(e.custom_emoji_id)) };
 }
 function slugify(v){return String(v||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60)||('plantilla_'+Date.now());}
-module.exports={isAdmin,isOwner,escapeHtml,replaceVars,textoConPremiumToHtml,detectarFormatoTelegram,prepararTextoTelegram,slugify};
+module.exports={isAdmin,isOwner,escapeHtml,replaceVars,textoConPremiumToHtml,detectarFormatoTelegram,prepararTextoTelegram,slugify,normalizeUrl};
 
 function detectarFormatoTelegram(text, entities = []) {
   if (Array.isArray(entities) && entities.length) return 'entities';
