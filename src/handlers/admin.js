@@ -30,18 +30,18 @@ const panelKeyboard = () => kb([
 
 async function setPending(userId, action) {
   pending.set(String(userId), action);
-  try { await setDoc('config/pending', String(userId), { action: String(action), ts: Date.now() }, false); }
+  try { await setDoc('pending_admin', String(userId), { action: String(action), ts: Date.now() }, false); }
   catch (e) { console.error('PENDING save:', e.message || e); }
 }
 async function clearPending(userId) {
   pending.delete(String(userId));
-  try { await deleteDoc('config/pending', String(userId)); } catch (_) {}
+  try { await deleteDoc('pending_admin', String(userId)); } catch (_) {}
 }
 async function getPending(userId) {
   const local = pending.get(String(userId));
   if (local) return local;
   try {
-    const doc = await getDoc('config/pending', String(userId));
+    const doc = await getDoc('pending_admin', String(userId));
     if (doc?.action && Date.now() - Number(doc.ts || 0) < 30 * 60 * 1000) {
       pending.set(String(userId), doc.action);
       return doc.action;
@@ -507,12 +507,24 @@ module.exports = bot => {
   bot.on('text', async (ctx, next) => {
     if (!await isAdmin(ctx.from.id)) return next();
     const action = await getPending(ctx.from.id);
-    if (!action) return next();
+    if (!action) {
+      const ent = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
+      if (ent) return ctx.reply('💎 Emoji premium detectado (id ' + String(ent.custom_emoji_id) + '), pero no había flujo abierto. Abre /admin → Emoji Premium y mándalo de nuevo, o usa /diag.');
+      return next();
+    }
 
     const text = String(ctx.message.text || '').trim();
     if (!text || text.startsWith('/')) return next();
 
     try {
+      if (action === 'diag_emoji') {
+        const ents = ctx.message.entities || [];
+        const ent = ents.find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
+        await clearPending(ctx.from.id);
+        return ctx.reply(ent
+          ? '💎 DIAG EMOJI: ✅ detectado. custom_emoji_id=' + String(ent.custom_emoji_id)
+          : '💎 DIAG EMOJI: ❌ sin custom_emoji. Entidades recibidas: ' + (ents.map(e=>e.type).join(', ') || 'ninguna'));
+      }
       if (action === 'welcome_emoji' || action === 'emoji_bienvenida') {
         const entity = (ctx.message.entities || []).find(e => e.type === 'custom_emoji' && e.custom_emoji_id);
         if (!entity?.custom_emoji_id) return ctx.reply('❌ Manda un emoji Premium real de Telegram.');

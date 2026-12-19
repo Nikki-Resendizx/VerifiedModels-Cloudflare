@@ -1,6 +1,6 @@
 const { getModelos, getModelo, voteModelo, getModelBotMedia, getDoc, setDoc } = require('../config/db');
 const { getConfig } = require('../cache');
-const { escapeHtml, replaceVars, normalizeUrl } = require('../utils');
+const { escapeHtml, replaceVars, normalizeUrl, isOwner } = require('../utils');
 const { Markup } = require('telegraf');
 const { button, urlButton, webAppButton } = require('../buttons');
 
@@ -16,12 +16,13 @@ function getButtonModelName(m) {
   return name.length > 22 ? name.slice(0, 21).trimEnd() + '…' : name;
 }
 
-async function sendLista(ctx) {
+async function sendLista(ctx, diag) {
+  const errs=[]; const note=(k,e)=>{const m=k+': '+String(e?.message||e); errs.push(m); console.error('LISTA '+m);};
   let config = {};
   try {
     config = await getConfig();
   } catch (e) {
-    console.error('LISTA: error cargando configuración:', e.message || e);
+    note('config',e);
   }
 
   let list;
@@ -105,7 +106,7 @@ async function sendLista(ctx) {
       await button('inicio', { section: 'galeria', callback_data: 'inicio' })
     ]);
   } catch (e) {
-    console.error('LISTA: error creando botones inferiores:', e.message || e);
+    note('botones',e);
     keyboard.push([
       { text: '↩️ Volver', callback_data: 'public_modelos', style: 'primary' },
       { text: '🏠 Inicio', callback_data: 'inicio', style: 'primary' }
@@ -118,12 +119,13 @@ async function sendLista(ctx) {
   // admite alguna propiedad avanzada (style o custom emoji). En ese caso
   // no debemos dejar caer toda la lista: reintentamos con botones estándar.
   const safeKeyboard = keyboard.map(row => row.map(btn => {
-    const safe = { text: String(btn.text || '·'), callback_data: btn.callback_data || 'inicio' };
+    const safe = { text: String(btn.text || '·').slice(0,64) || '·', callback_data: btn.callback_data || 'inicio' };
     const url = normalizeUrl(btn.url);
     const webAppUrl = normalizeUrl(btn.web_app?.url);
     if (url) { delete safe.callback_data; safe.url = url; }
-    if (webAppUrl) { delete safe.callback_data; delete safe.url; safe.web_app = { url: webAppUrl }; }
-    if (String(safe.callback_data || '').length > 64) safe.callback_data = 'inicio';
+    if (webAppUrl && webAppUrl.startsWith('https://')) { delete safe.callback_data; delete safe.url; safe.web_app = { url: webAppUrl }; }
+    else if (webAppUrl) { delete safe.callback_data; safe.url = webAppUrl; }
+    if (Buffer.byteLength(String(safe.callback_data || '')) > 64) safe.callback_data = 'inicio';
     return safe;
   }));
   const safeMarkup = { reply_markup: { inline_keyboard: safeKeyboard } };
@@ -133,20 +135,20 @@ async function sendLista(ctx) {
   if (media) {
     try {
       return await ctx.replyWithPhoto(media, {
-        caption: texto,
+        caption: String(texto).slice(0,1024),
         parse_mode: 'HTML',
         ...markup
       });
     } catch (e) {
-      console.error('LISTA: error enviando foto/keyboard avanzada:', e.message || e);
+      note('foto_avanzada',e);
       try {
         return await ctx.replyWithPhoto(media, {
-          caption: texto,
+          caption: String(texto).slice(0,1024),
           parse_mode: 'HTML',
           ...safeMarkup
         });
       } catch (fallbackError) {
-        console.error('LISTA: error enviando foto/keyboard estándar:', fallbackError.message || fallbackError);
+        note('foto_estandar',fallbackError);
       }
     }
   }
@@ -157,18 +159,27 @@ async function sendLista(ctx) {
       ...markup
     });
   } catch (e) {
-    console.error('LISTA: error enviando keyboard avanzada:', e.message || e);
+    note('texto_avanzado',e);
     try {
       return await ctx.reply(texto, {
         parse_mode: 'HTML',
         ...safeMarkup
       });
     } catch (fallbackError) {
-      console.error('LISTA: error HTML en galería, enviando texto plano:', fallbackError.message || fallbackError);
+      note('texto_estandar',fallbackError);
       // Último recurso: un texto plano siempre permite mostrar la lista
       // aunque la configuración de formato HTML esté mal escrita.
-      const plainText = String(texto || '').replace(/<[^>]*>/g, '');
-      return ctx.reply(plainText, safeMarkup);
+      const plainText = String(texto || '').replace(/<[^>]*>/g, '').slice(0,4096) || '👑 Modelos';
+      try { return await ctx.reply(plainText, safeMarkup); }
+      catch (e3) {
+        note('texto_plano_teclado', e3);
+        const names = list.map(m=>'• '+getModelName(m)).join('\n').slice(0,3500);
+        const sent = await ctx.reply(plainText + '\n\n' + names);
+        if (diag || isOwner(ctx.from?.id)) {
+          await ctx.reply('🧪 DIAG MODELOS: leí ' + list.length + ' modelos pero Telegram rechazó el teclado. Errores:\n' + errs.join('\n').slice(0,3000)).catch(()=>{});
+        }
+        return sent;
+      }
     }
   }
 }
@@ -227,7 +238,7 @@ async function sendModelo(ctx, id) {
   if (fileId) {
     try {
       return await ctx.replyWithPhoto(fileId, {
-        caption: texto,
+        caption: String(texto).slice(0,1024),
         parse_mode: 'HTML',
         ...markup
       });
@@ -247,6 +258,17 @@ async function sendModelo(ctx, id) {
 const registerModelos = bot => {
   // Lista: ya no envía todas las modelos juntas.
   // Primero muestra botones de 2 en 2 y solo carga la modelo seleccionada.
+  bot.command('diag', async ctx => {
+    if (!isOwner(ctx.from?.id)) return ctx.reply('⛔ Solo Owner.');
+    let count='?'; try { count=(await getModelos()).length; } catch(e){ count='ERROR '+String(e.message||e).slice(0,300); }
+    await ctx.reply('🧪 DIAG: modelos en Firestore=' + count + '\nAhora intento la lista y luego te pido el emoji premium.');
+    try { await sendLista(ctx, true); await ctx.reply('🧪 DIAG MODELOS: ✅ lista enviada.'); }
+    catch(e){ await ctx.reply('🧪 DIAG MODELOS: ❌ ' + String(e.message||e).slice(0,500)); }
+    const { setDoc } = require('../config/db');
+    await setDoc('pending_admin', String(ctx.from.id), { action:'diag_emoji', ts:Date.now() }, false).catch(e=>ctx.reply('🧪 DIAG PENDING: ❌ '+String(e.message||e).slice(0,300)));
+    return ctx.reply('💎 Ahora manda UN emoji premium real y te digo si Telegram lo entrega.');
+  });
+
   bot.command('modelos', async ctx => {
     try {
       return await sendLista(ctx);
