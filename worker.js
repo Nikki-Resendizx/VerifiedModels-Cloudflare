@@ -29,8 +29,24 @@ async function telegram(method, body) {
   return data.result;
 }
 
+// Espejo a BOT-CEREBRO Control Bots: copia no bloqueante del mensaje entrante.
+// Se autentica con el hash SHA-256 del token (nunca el token). Si falla o el
+// bot no está vinculado en el Cerebro, este bot sigue respondiendo igual.
+async function espejarACerebro(update) {
+  try {
+    if (!process.env.BOT_TOKEN || !(update.message || update.channel_post)) return;
+    const hash = [...new Uint8Array(await crypto.subtle.digest(
+      'SHA-256', new TextEncoder().encode(process.env.BOT_TOKEN)))]
+      .map(x => x.toString(16).padStart(2, '0')).join('');
+    await fetch(process.env.CEREBRO_URL || 'https://bot-cerebro.nikrezx5.workers.dev/api/espejo', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token_hash: hash, update })
+    });
+  } catch { /* el espejo nunca rompe al bot */ }
+}
+
 const worker = {
-  async fetch(request) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === 'GET') {
@@ -67,6 +83,8 @@ const worker = {
 
     try {
       const update = await request.json();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(espejarACerebro(update));
+      else espejarACerebro(update);
       const bot = await getBot();
       await bot.handleUpdate(update);
       return new Response('OK');
