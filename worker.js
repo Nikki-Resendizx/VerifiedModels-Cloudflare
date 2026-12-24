@@ -86,7 +86,8 @@ const worker = {
     if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
 
     const secret = process.env.WEBHOOK_SECRET;
-    if (secret && request.headers.get('x-telegram-bot-api-secret-token') !== secret) {
+    const secretRecibido = request.headers.get('x-telegram-bot-api-secret-token') || '';
+    if (secret && secretRecibido !== secret) {
       // Reenvío del proxy de BOT-CEREBRO: se autentica con el hash SHA-256
       // del token de este bot (el Cerebro lo guarda cifrado; nunca viaja el
       // token). Sin esto, el proxy reenviaba sin el secret y este webhook
@@ -95,7 +96,12 @@ const worker = {
       const hashPropio = [...new Uint8Array(await crypto.subtle.digest(
         'SHA-256', new TextEncoder().encode(tokenBot())))]
         .map(x => x.toString(16).padStart(2, '0')).join('');
-      if (!hashRecibido || hashRecibido !== hashPropio) {
+      // También se acepta el hash como secret_token de Telegram: cuando el
+      // Cerebro restaura este webhook directo (protección automática) sin
+      // conocer WEBHOOK_SECRET, pone secret_token = hash del token y este
+      // bot sigue autenticando sin pedirle el secret a Nikki. Sin esto, el
+      // webhook restaurado recibía updates sin secret y rechazaba 401.
+      if (secretRecibido !== hashPropio && hashRecibido !== hashPropio) {
         return new Response('Unauthorized', { status: 401 });
       }
     }
