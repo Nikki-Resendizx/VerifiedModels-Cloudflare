@@ -5,3 +5,8 @@ compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 
 [observability]
 enabled = true
+
+# Espejo directo a Bot-Cerebro Control Bots (sin pasar por workers.dev)
+[[services]]
+binding = "CEREBRO"
+service = "bot-cerebro"
