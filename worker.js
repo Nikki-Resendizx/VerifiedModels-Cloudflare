@@ -87,7 +87,17 @@ const worker = {
 
     const secret = process.env.WEBHOOK_SECRET;
     if (secret && request.headers.get('x-telegram-bot-api-secret-token') !== secret) {
-      return new Response('Unauthorized', { status: 401 });
+      // Reenvío del proxy de BOT-CEREBRO: se autentica con el hash SHA-256
+      // del token de este bot (el Cerebro lo guarda cifrado; nunca viaja el
+      // token). Sin esto, el proxy reenviaba sin el secret y este webhook
+      // rechazaba todo con 401: el bot dejaba de responder.
+      const hashRecibido = request.headers.get('x-cerebro-token-hash') || '';
+      const hashPropio = [...new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(tokenBot())))]
+        .map(x => x.toString(16).padStart(2, '0')).join('');
+      if (!hashRecibido || hashRecibido !== hashPropio) {
+        return new Response('Unauthorized', { status: 401 });
+      }
     }
 
     try {
